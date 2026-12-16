@@ -801,6 +801,8 @@ def _page(title, desc, canonical, jsonld_blocks, body, base, noindex=False):
 <a href="/llms.txt">llms.txt</a> · <a href="/llms-full.txt">llms-full.txt</a></p>
 {_SIBLINGS_HTML}</footer>
 </section></main>
+<script src="/lib/atencao.js"></script>
+<script src="/lib/atencao-levabici.js"></script>
 </body>
 </html>"""
 

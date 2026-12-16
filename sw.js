@@ -14,7 +14,7 @@
 // o linkset dele é calculado ao vivo — fica com o cache HTTP do navegador.
 //
 // DISCIPLINA: qualquer mudança em arquivo servido exige subir a VERSION.
-const VERSION = 'levabici-v27';
+const VERSION = 'levabici-v28';
 const STATIC_CACHE = `${VERSION}-static`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 
@@ -38,6 +38,8 @@ const STATIC_ASSETS = [
   'lib/leaflet/images/marker-icon-2x.png',
   'lib/leaflet/images/marker-shadow.png',
   'lib/n3.min.js',
+  'lib/atencao.js',
+  'lib/atencao-levabici.js',
   'lib/tom-select.complete.min.js',
   'lib/tom-select.min.css',
   'lib/fonts/ibm-plex-mono-400.woff2',
