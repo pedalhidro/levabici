@@ -43,6 +43,7 @@ Rotas:
 
 import hashlib
 import os
+import posixpath
 import re
 import threading
 from datetime import datetime, timezone
@@ -85,9 +86,37 @@ PHOTO_MAGIC = (
 )
 
 # Diretórios do repo que nunca são servidos como estático.
-BLOCKED_PREFIXES = ("backend/", "tools/", "local-state/", ".git")
+BLOCKED_PREFIXES = ("backend/", "tools/", "local-state/", ".")
+BLOCKED_FILES = ("dockerfile", "deploy.sh", "claude.md")
 
 app = Flask(__name__)
+# Teto de QUALQUER corpo: vale também sem Content-Length (chunked), que as
+# checagens dos handlers não veem.
+app.config["MAX_CONTENT_LENGTH"] = MAX_PAYLOAD
+
+
+def _safe_url(url):
+    """A URL, se for http(s); senão None. `javascript:` é um IRI válido, então
+    passa pelas shapes — e num href roda na página de quem tocar."""
+    return url if re.match(r"https?://", str(url or ""), re.I) else None
+
+
+def _own_origin(origin):
+    from urllib.parse import urlsplit
+    host = urlsplit(origin).netloc
+    return bool(host) and host in (request.host, urlsplit(PUBLIC_BASE).netloc)
+
+
+@app.before_request
+def _same_site_writes():
+    """Escrever, só a partir das nossas páginas: sem isto qualquer site aberto
+    no navegador de alguém publicaria ou apagaria em nome dessa pessoa. Não é
+    login — sem o cabeçalho Origin (curl, scripts) segue aberto, como sempre."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    origin = request.headers.get("Origin")
+    if origin is not None and not _own_origin(origin):
+        abort(403, "escrita só a partir do próprio levabici")
 store = make_store_from_env(
     default_local_root=os.environ.get("LEVABICI_STATE", str(WEB / "local-state"))
 )
@@ -204,9 +233,15 @@ def _parse_payload():
     if not text.strip():
         abort(400, "payload vazio; esperava text/turtle")
     try:
-        return _parse_graph(text)
+        g = _parse_graph(text)
     except Exception as e:  # noqa: BLE001 — erro de sintaxe do cliente
         abort(400, f"Turtle inválido: {e}")
+    URIRef = _rdf()["rdflib"].URIRef
+    for t in g:
+        for node in t:
+            if isinstance(node, URIRef) and not _safe_url(node):
+                abort(400, f"só entram endereços http(s): {str(node)[:80]}")
+    return g
 
 
 def _stamp(g, subject, predicate_iri, rdflib):
@@ -332,10 +367,11 @@ def upload_photo():
     """Corpo = bytes crus da imagem. Grava uploads/<sha256>.<ext> no
     store (endereçado por conteúdo: idempotente, dedupe de graça) e
     devolve a URL absoluta que o app põe no grafo (schema:image)."""
+    request.max_content_length = MAX_PHOTO      # antes de ler o corpo
     data = request.get_data(cache=False)
     if not data:
         abort(400, "corpo vazio")
-    if len(data) > MAX_PHOTO:
+    if len(data) >= MAX_PHOTO:     # corpo chunked chega CORTADO no teto
         abort(413, "foto grande demais (máx. 4 MB)")
     ext, ct = _sniff_photo(data)
     if not ext:
@@ -362,13 +398,26 @@ def serve_upload(name):
     return resp
 
 
-# CORS liberado só na API (dados públicos, sem auth por desenho) — deixa
-# um espelho estático (GitHub Pages) apontar pra cá no futuro.
+@app.after_request
+def security_headers(resp):
+    h = resp.headers
+    h.setdefault("Strict-Transport-Security", "max-age=31536000")
+    h.setdefault("X-Content-Type-Options", "nosniff")
+    h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if resp.mimetype == "text/html":
+        # 'self', e não 'none': a aba mapa embute /mapa-onibus/.
+        h.setdefault("X-Frame-Options", "SAMEORIGIN")
+        h.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
+    return resp
+
+
+# LER é liberado pra qualquer site (dados públicos); escrever, não — ver
+# _same_site_writes.
 @app.after_request
 def cors(resp):
     if request.path.startswith("/api/") or request.path == "/data/reviews.ttl":
         resp.headers["Access-Control-Allow-Origin"] = "*"
-        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE"
+        resp.headers["Access-Control-Allow-Methods"] = "GET"
         resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
     return resp
 
@@ -613,7 +662,7 @@ def _companies_summary(g, rdflib):
             "iri": str(comp),
             "name": str(g.value(comp, S.name) or comp),
             "alt_names": sorted(str(o) for o in g.objects(comp, S.alternateName)),
-            "same_as": sorted(str(o) for o in g.objects(comp, S.sameAs)),
+            "same_as": sorted(str(o) for o in g.objects(comp, S.sameAs) if _safe_url(o)),
             "mode_iri": mode_iri,
             "mode": MODE_LABEL.get(mode_iri, "outro"),
             "score": mean(reviews),
@@ -830,7 +879,7 @@ def _review_card(r):
         + (f'<p class="hint">pagou {_brl(r["paid"])}</p>' if r["paid"] else "")
         + f'<p class="review-by">{" · ".join(meta)}</p>'
         + (f'<p class="hint"><a href="{_esc(r["source"])}" rel="nofollow">fonte do relato</a></p>'
-           if r["source"] else "")
+           if _safe_url(r["source"]) else "")
         + "</li>"
     )
 
@@ -1341,7 +1390,10 @@ def index():
 
 @app.get("/<path:path>")
 def static_files(path):
-    if any(path.startswith(p) for p in BLOCKED_PREFIXES):
+    # Confere o caminho que vai ser ABERTO: "./backend/main.py" e
+    # "x/../backend/main.py" abrem o mesmo arquivo e não começam com "backend/".
+    clean = posixpath.normpath(path)
+    if clean.lower().startswith(BLOCKED_PREFIXES) or clean.lower() in BLOCKED_FILES:
         abort(404)
     # o Worker da Cloudflare reescreve "/" → "/index.html" (convenção do
     # amora); sem isto a home sairia estática, sem o ranking do #ssr-home

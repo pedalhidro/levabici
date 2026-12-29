@@ -768,6 +768,11 @@ function answerBadgesHtml(r) {
       : '';
 }
 
+// Só http(s) vira link: `javascript:` é um IRI válido e chegaria até aqui.
+function safeUrl(u) {
+  return /^https?:\/\//i.test(u || '') ? u : null;
+}
+
 function reviewCard(r, q2) {
   const route =
     r.from || r.to
@@ -780,7 +785,7 @@ function reviewCard(r, q2) {
     `<span class="review-route">${route}</span>` +
     (r.date ? `<span class="review-date">${esc(fmtDate(r.date))}</span>` : '') +
     (r.isExample ? '<span class="badge badge-example">exemplo</span>' : '') +
-    (r.source
+    (safeUrl(r.source)
       ? `<a class="badge badge-source" href="${esc(r.source)}" target="_blank" rel="noopener">fonte ↗</a>`
       : '') +
     (r.isLocal ? '<span class="badge badge-local">só neste aparelho</span>' : '') +

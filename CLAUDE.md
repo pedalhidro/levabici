@@ -26,6 +26,11 @@ vale aqui. Este arquivo guarda só os invariantes deste repo.
   sujeitos do payload e o VERSIONAMENTO do bucket (histórico
   recuperável — comandos em `backend/README.md`). Não reintroduzir
   tokens/login.
+- **O que vem de fora é hostil** (auditoria de 12/2026): no payload só entram
+  IRIs http(s) (`javascript:` passa pelas shapes e virava link); todo `href`
+  com dado do grafo passa por `_safe_url` / `safeUrl`; escrita com `Origin` de
+  outro site é recusada (`_same_site_writes` — não é login: sem `Origin`
+  continua aberto); `static_files` confere o caminho NORMALIZADO.
 - **IRIs**: vocab `https://id.pedalhidrografi.co/levabici/terms#`,
   instâncias `…/levabici/empresa/<slug>` e `…/levabici/avaliacao/<slug>`.
   Nós aninhados = IRIs determinísticos `<pai>_rating` / `_trip` /
